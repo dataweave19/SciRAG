@@ -1,0 +1,22 @@
+# Core app
+streamlit>=1.32
+
+# PDF extraction
+PyMuPDF>=1.23
+
+# Embeddings (free, local)
+sentence-transformers>=2.5
+
+# Vector search
+faiss-cpu>=1.7.4
+
+# Local generation backend (free, no API key)
+transformers>=4.38
+torch>=2.1
+
+numpy>=1.24
+
+# --- Optional: paid backends ---------------------------------------------
+# Uncomment ONE of these if you set LLM_BACKEND=openai or LLM_BACKEND=gemini
+# openai>=1.30
+# google-generativeai>=0.5
