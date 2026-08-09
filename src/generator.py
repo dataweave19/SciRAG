@@ -44,22 +44,43 @@ def build_context(chunks: List[Tuple[Chunk, float]], max_chars: int = 3000) -> s
 
 
 class LocalGenerator:
-    """Free, fully local generator using a small open-source seq2seq model."""
-
     def __init__(self, model_name: str = "google/flan-t5-base"):
-        from transformers import pipeline  # imported lazily so the module loads fast
+        import torch
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
         self.model_name = model_name
-        self.pipe = pipeline("text2text-generation", model=model_name, max_new_tokens=256)
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    def generate(self, question: str, retrieved: List[Tuple[Chunk, float]]) -> str:
+        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+        self.model = AutoModelForSeq2SeqLM.from_pretrained(model_name).to(self.device)
+
+    def generate(self, question, retrieved):
+        import torch
+
         context = build_context(retrieved)
-        prompt = _PROMPT_TEMPLATE.format(context=context, question=question)
-        # flan-t5's context window is short; truncate defensively.
-        prompt = prompt[:4000]
-        output = self.pipe(prompt, do_sample=False)[0]["generated_text"]
-        return output.strip()
+        prompt = _PROMPT_TEMPLATE.format(
+            context=context,
+            question=question
+        )
 
+        inputs = self.tokenizer(
+            prompt,
+            return_tensors="pt",
+            truncation=True,
+            max_length=512
+        ).to(self.device)
+
+        with torch.no_grad():
+            output_ids = self.model.generate(
+                **inputs,
+                max_new_tokens=256,
+                do_sample=False
+            )
+
+        return self.tokenizer.decode(
+            output_ids[0],
+            skip_special_tokens=True
+        ).strip()
 
 class OpenAIGenerator:
     """Optional paid backend. Requires OPENAI_API_KEY env var and the `openai` package."""

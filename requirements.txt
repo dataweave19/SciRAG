@@ -2,7 +2,8 @@ streamlit
 PyMuPDF
 sentence-transformers
 faiss-cpu
-transformers>=4.38
+transformers>=4.38,<5
 torch>=2.1
 numpy>=1.24
-scikit-learn
+scikit-learnsentencepiece>=0.2.0
+sentencepiece>=0.2.0
