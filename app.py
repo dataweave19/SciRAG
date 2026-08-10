@@ -8,6 +8,7 @@ Run with:
 
 import os
 import tempfile
+import uuid
 
 import streamlit as st
 
@@ -43,19 +44,41 @@ if "backend" not in st.session_state:
 if "model_name" not in st.session_state:
     st.session_state.model_name = None
 
+# NOTE: the RAG pipeline itself now lives in session_state (see below),
+# NOT behind st.cache_resource. Only the expensive, stateless embedding
+# model is cached and shared across sessions.
+
 
 # ---------------------------------------------------------
-# LOAD RAG PIPELINE
+# LOAD EMBEDDING MODEL / PIPELINE FACTORY
 # ---------------------------------------------------------
 
 @st.cache_resource(
-    show_spinner="Loading embedding model and RAG pipeline..."
+    show_spinner="Loading embedding model..."
 )
-def get_pipeline():
+def get_shared_embedder():
+    """
+    Only the underlying embedding model (or any other stateless,
+    expensive-to-load resource) should be cached globally. Building
+    the *pipeline* itself must happen per-session below, otherwise
+    every user in the app shares the same document index, chat
+    history, and LLM/API key.
+    """
+    # RAGPipeline() is assumed to internally load its embedding
+    # model. If RAGPipeline separates embedding-model construction
+    # from per-session state, swap this to return just that model
+    # and pass it into RAGPipeline(embedder=...) below.
     return RAGPipeline()
 
 
-pipeline = get_pipeline()
+if "pipeline" not in st.session_state:
+    # Each session gets its own pipeline instance so uploaded papers,
+    # chat history, and the selected LLM backend never leak between
+    # users. If RAGPipeline() is heavy to construct beyond the
+    # embedding model, refactor it to accept a shared embedder here.
+    st.session_state.pipeline = get_shared_embedder()
+
+pipeline = st.session_state.pipeline
 
 
 # ---------------------------------------------------------
@@ -264,11 +287,16 @@ with st.sidebar:
         step=100,
     )
 
+    # Cap the overlap slider's usable range to the current chunk
+    # size so users can't select an overlap >= chunk_size, which
+    # can break or infinite-loop naive chunking logic.
+    max_overlap = min(400, chunk_size - 100)
+
     overlap = st.slider(
         "Chunk overlap (characters)",
         min_value=0,
-        max_value=400,
-        value=150,
+        max_value=max_overlap,
+        value=min(150, max_overlap),
         step=50,
     )
 
@@ -296,13 +324,23 @@ with st.sidebar:
 
                 tmp_paths = []
 
+                # Use a per-run temp subdirectory with unique
+                # filenames so concurrent users / repeated uploads
+                # with the same filename never collide or overwrite
+                # each other, and clean up afterward.
+                tmp_dir = tempfile.mkdtemp(prefix="scirag_")
+
                 try:
 
                     for uploaded_file in uploaded_files:
 
+                        unique_name = (
+                            f"{uuid.uuid4().hex}_{uploaded_file.name}"
+                        )
+
                         tmp_path = os.path.join(
-                            tempfile.gettempdir(),
-                            uploaded_file.name,
+                            tmp_dir,
+                            unique_name,
                         )
 
                         with open(
@@ -340,6 +378,19 @@ with st.sidebar:
                     st.error(
                         f"Document processing failed:\n\n{e}"
                     )
+
+                finally:
+
+                    for tmp_path in tmp_paths:
+                        try:
+                            os.remove(tmp_path)
+                        except OSError:
+                            pass
+
+                    try:
+                        os.rmdir(tmp_dir)
+                    except OSError:
+                        pass
 
     # -----------------------------------------------------
     # INDEXED PAPERS
