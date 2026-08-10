@@ -171,7 +171,16 @@ class LocalGenerator:
 
 
 class OpenAIGenerator:
-    """OpenAI API generator."""
+    """
+    OpenAI API generator.
+
+    Note: OpenAI's API does not offer an ongoing free tier — you
+    need a funded/billing-enabled account and an API key from
+    https://platform.openai.com/api-keys. "gpt-4o-mini" is the
+    cheapest general-purpose model and costs fractions of a cent
+    per query, which is the closest practical equivalent to "free"
+    for light usage.
+    """
 
     def __init__(
         self,
@@ -225,7 +234,16 @@ class OpenAIGenerator:
 
 
 class GeminiGenerator:
-    """Google Gemini API generator."""
+    """
+    Google Gemini API generator.
+
+    Uses the current unified `google-genai` SDK (the old
+    `google.generativeai` package is deprecated). Works with a
+    free-tier Google AI Studio API key — get one at
+    https://aistudio.google.com/apikey. Models such as
+    "gemini-2.0-flash" and "gemini-2.5-flash-lite" have a free
+    quota (limited requests per minute/day; no billing required).
+    """
 
     def __init__(
         self,
@@ -233,26 +251,26 @@ class GeminiGenerator:
         api_key: str = None
     ):
 
-        import google.generativeai as genai
+        from google import genai
 
         self.model_name = model
 
         api_key = (
             api_key
             or os.environ.get("GOOGLE_API_KEY")
+            or os.environ.get("GEMINI_API_KEY")
         )
 
         if not api_key:
             raise ValueError(
-                "Google Gemini API key is required."
+                "Google Gemini API key is required. "
+                "Get a free key at https://aistudio.google.com/apikey"
             )
 
-        genai.configure(
+        # api_key mode (no Google Cloud project needed) — this is
+        # what free-tier AI Studio keys use.
+        self.client = genai.Client(
             api_key=api_key
-        )
-
-        self.model = genai.GenerativeModel(
-            model
         )
 
     def generate(
@@ -268,8 +286,9 @@ class GeminiGenerator:
             question=question
         )
 
-        response = self.model.generate_content(
-            prompt
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=prompt
         )
 
         return response.text.strip()
