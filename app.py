@@ -1,4 +1,3 @@
-```python
 """
 app.py
 Streamlit front-end for SciRAG — Scientific Literature Research Assistant.
