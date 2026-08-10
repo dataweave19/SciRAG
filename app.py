@@ -617,4 +617,3 @@ st.caption(
     "SciRAG • Scientific Literature Research Assistant "
     "• Local and API-based LLM support"
 )
-```
