@@ -1,4 +1,3 @@
-```python
 """
 rag_pipeline.py
 
@@ -334,4 +333,3 @@ class RAGPipeline:
         """Clear multi-turn conversation history."""
 
         self.history = []
-```

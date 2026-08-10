@@ -1,4 +1,3 @@
-```python
 """
 generator.py
 Generates grounded answers from retrieved context.
@@ -364,4 +363,3 @@ def get_generator(
         f"Unknown LLM backend: {backend!r}. "
         "Use 'local', 'openai', or 'gemini'."
     )
-```
