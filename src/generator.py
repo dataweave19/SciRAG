@@ -12,6 +12,8 @@ or through environment variables.
 """
 
 import os
+import random
+import time
 from typing import List, Tuple
 
 from src.text_processor import Chunk
@@ -279,6 +281,8 @@ class GeminiGenerator:
         retrieved: List[Tuple[Chunk, float]]
     ) -> str:
 
+        from google.genai import errors as genai_errors
+
         context = build_context(retrieved)
 
         prompt = _PROMPT_TEMPLATE.format(
@@ -286,12 +290,133 @@ class GeminiGenerator:
             question=question
         )
 
-        response = self.client.models.generate_content(
-            model=self.model_name,
-            contents=prompt
+        # Free-tier Gemini keys regularly hit two transient,
+        # non-fatal errors under load:
+        #   - 503 UNAVAILABLE "The model is overloaded" (ServerError)
+        #   - 429 RESOURCE_EXHAUSTED "quota exceeded" (ClientError)
+        # Both are usually temporary capacity/rate-limit issues on
+        # Google's side, not a broken key. Retry a few times with
+        # exponential backoff + jitter before giving up.
+        max_retries = 4
+        base_wait = 2  # seconds
+
+        last_error = None
+
+        for attempt in range(max_retries):
+
+            try:
+
+                response = self.client.models.generate_content(
+                    model=self.model_name,
+                    contents=prompt
+                )
+
+                return response.text.strip()
+
+            except genai_errors.ServerError as e:
+
+                # 503 "model overloaded" — worth retrying.
+                last_error = e
+
+            except genai_errors.ClientError as e:
+
+                # 429 "quota exceeded" — retrying rarely helps
+                # within the same request; surface immediately with
+                # a clear message instead of burning retries.
+                raise RuntimeError(
+                    "Gemini free-tier quota was exceeded for this "
+                    "request. Wait a bit before trying again, or "
+                    "switch to a different model/backend.\n\n"
+                    f"Original error: {e}"
+                ) from e
+
+            if attempt < max_retries - 1:
+
+                wait_seconds = (
+                    (base_wait ** attempt)
+                    + random.uniform(0, 1)
+                )
+
+                time.sleep(wait_seconds)
+
+        raise RuntimeError(
+            "Gemini's servers reported the model is overloaded and "
+            "did not recover after several retries. This is a "
+            "temporary issue on Google's side — please try again "
+            "in a minute, or switch to gemini-2.5-flash-lite / a "
+            "different backend.\n\n"
+            f"Original error: {last_error}"
+        ) from last_error
+
+
+class GroqGenerator:
+    """
+    Groq API generator.
+
+    Groq's free tier is the practical fix for both problems you're
+    hitting: it needs no local model download (so it works fine on
+    Streamlit Community Cloud's ~1GB RAM, unlike LocalGenerator's
+    Qwen models, which need several GB just to load), and its free
+    quota (thousands of requests/day, no billing, no credit card)
+    is far more generous than OpenAI's (no free tier at all) or
+    Gemini's (1,500 req/day, prone to 503 overload errors).
+
+    Get a free key at https://console.groq.com/keys — Groq's API is
+    OpenAI-compatible, so this reuses the `openai` package already
+    in requirements.txt, just pointed at Groq's endpoint.
+    """
+
+    def __init__(
+        self,
+        model: str = "llama-3.1-8b-instant",
+        api_key: str = None
+    ):
+
+        from openai import OpenAI
+
+        self.model = model
+
+        api_key = (
+            api_key
+            or os.environ.get("GROQ_API_KEY")
         )
 
-        return response.text.strip()
+        if not api_key:
+            raise ValueError(
+                "Groq API key is required. Get a free key at "
+                "https://console.groq.com/keys"
+            )
+
+        self.client = OpenAI(
+            api_key=api_key,
+            base_url="https://api.groq.com/openai/v1"
+        )
+
+    def generate(
+        self,
+        question: str,
+        retrieved: List[Tuple[Chunk, float]]
+    ) -> str:
+
+        context = build_context(retrieved)
+
+        prompt = _PROMPT_TEMPLATE.format(
+            context=context,
+            question=question
+        )
+
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ],
+            temperature=0.2
+        )
+
+        return response.choices[0].message.content.strip()
 
 
 def get_generator(
@@ -305,7 +430,7 @@ def get_generator(
     Parameters
     ----------
     backend:
-        "local", "openai", or "gemini"
+        "local", "openai", "gemini", or "groq"
 
     model_name:
         Specific model name.
@@ -378,7 +503,26 @@ def get_generator(
             api_key=api_key
         )
 
+    # -------------------------
+    # GROQ
+    # -------------------------
+
+    if backend == "groq":
+
+        model_name = (
+            model_name
+            or os.environ.get(
+                "GROQ_MODEL",
+                "llama-3.1-8b-instant"
+            )
+        )
+
+        return GroqGenerator(
+            model=model_name,
+            api_key=api_key
+        )
+
     raise ValueError(
         f"Unknown LLM backend: {backend!r}. "
-        "Use 'local', 'openai', or 'gemini'."
+        "Use 'local', 'openai', 'gemini', or 'groq'."
     )

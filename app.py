@@ -7,8 +7,21 @@ Run with:
 """
 
 import os
+import sys
 import tempfile
 import uuid
+
+# Some deployment containers (Streamlit Cloud included) start with a
+# non-UTF-8 default locale, which makes Python's stdout/stderr default
+# to ASCII. Any incidental print()/logging of PDF-extracted text (which
+# commonly contains em dashes, curly quotes, etc.) then raises
+# UnicodeEncodeError: 'ascii' codec can't encode character '\u2014'...
+# Force UTF-8 explicitly so that class of crash can't happen.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass  # Python < 3.7 fallback not needed; Streamlit requires 3.9+
 
 import streamlit as st
 
@@ -104,6 +117,7 @@ with st.sidebar:
     backend_label = st.selectbox(
         "Choose AI Backend",
         [
+            "Groq (free & fast — recommended)",
             "Local Qwen",
             "OpenAI",
             "Google Gemini",
@@ -112,10 +126,44 @@ with st.sidebar:
     )
 
     # -----------------------------------------------------
+    # GROQ
+    # -----------------------------------------------------
+
+    if backend_label.startswith("Groq"):
+
+        model_name = st.selectbox(
+            "Groq Model",
+            [
+                "llama-3.1-8b-instant",
+                "llama-3.3-70b-versatile",
+                "openai/gpt-oss-20b",
+            ],
+        )
+
+        api_key = st.text_input(
+            "Groq API Key",
+            type="password",
+            placeholder="Enter your Groq API key",
+            help=(
+                "Free, no credit card — get one at "
+                "https://console.groq.com/keys. Your key is used "
+                "only for the current application session."
+            ),
+        )
+
+        st.info(
+            "No local download and a generous free quota "
+            "(thousands of requests/day) — this is the most "
+            "reliable option on Streamlit Community Cloud."
+        )
+
+        backend = "groq"
+
+    # -----------------------------------------------------
     # LOCAL QWEN
     # -----------------------------------------------------
 
-    if backend_label == "Local Qwen":
+    elif backend_label == "Local Qwen":
 
         model_name = st.selectbox(
             "Local Model",
@@ -127,9 +175,12 @@ with st.sidebar:
 
         api_key = None
 
-        st.info(
-            "Runs locally using Hugging Face Transformers. "
-            "No API key is required."
+        st.warning(
+            "Loads the full model into RAM/CPU on every session. "
+            "Streamlit Community Cloud's free tier (~1GB RAM) is "
+            "usually too small for this — it will often fail to "
+            "load or crash the app. Prefer Groq above if you're "
+            "deploying there."
         )
 
         backend = "local"
@@ -189,7 +240,7 @@ with st.sidebar:
         use_container_width=True,
     ):
 
-        if backend in ["openai", "gemini"] and not api_key:
+        if backend in ["openai", "gemini", "groq"] and not api_key:
 
             st.error(
                 "Please enter your API key first."
