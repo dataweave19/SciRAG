@@ -56,7 +56,7 @@ Scientific Papers (PDF)
 | Chunking           | custom sentence-aware splitter |
 | Embeddings         | SentenceTransformers (`all-MiniLM-L6-v2`) |
 | Vector search       | FAISS                        |
-| Answer generation  | 🤗 transformers (`google/flan-t5-base`), optional OpenAI / Gemini |
+| Answer generation  | Groq |
 | Web interface       | Streamlit                    |
 
 ## Repository structure
@@ -74,84 +74,13 @@ SciRAG/
 │   ├── embeddings.py         # SentenceTransformers wrapper
 │   ├── vector_store.py       # FAISS index + persistence
 │   ├── retriever.py          # top-k semantic search
-│   ├── generator.py          # answer generation (local / OpenAI / Gemini)
+│   ├── generator.py          # answer generation (groq)
 │   └── rag_pipeline.py       # end-to-end orchestration
 ├── evaluation/
 │   └── evaluate_rag.py       # local RAG evaluation metrics
 └── notebooks/
     └── rag_experiments.ipynb # experimentation / demo notebook
 ```
-
-## Setup
-
-```bash
-git clone https://github.com/<you>/SciRAG.git
-cd SciRAG
-python -m venv venv && source venv/bin/activate    # optional but recommended
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-On first run, the embedding model (~80MB) and the generation model
-(~250MB, `google/flan-t5-base`) download automatically from Hugging Face
-and are cached locally — after that, everything runs offline with no API
-key and no per-query cost.
-
-## Usage
-
-1. Upload one or more research paper PDFs in the sidebar.
-2. Click **Process Documents** to extract, chunk, and embed them.
-3. Ask a question in the chat box — SciRAG retrieves the most relevant
-   passages and generates an answer grounded in them.
-4. Expand **Sources** under any answer to see exactly which paper, page,
-   and passage the answer was drawn from.
-
-## Switching to a paid LLM backend (optional)
-
-The local backend (`google/flan-t5-base`) is free but modest in reasoning
-quality. To upgrade to a stronger model:
-
-```bash
-# OpenAI
-export LLM_BACKEND=openai
-export OPENAI_API_KEY=sk-...
-pip install openai
-
-# or Gemini
-export LLM_BACKEND=gemini
-export GOOGLE_API_KEY=...
-pip install google-generativeai
-```
-
-No other code changes are needed — `src/generator.py` picks the backend
-based on the `LLM_BACKEND` environment variable at startup.
-
-## Evaluation
-
-Run the local evaluation suite (no API key needed):
-
-```bash
-python -m evaluation.evaluate_rag
-```
-
-This scores each (question, answer, retrieved-context) triple on:
-
-- **Retrieval relevance** — how semantically close retrieved chunks are to the query
-- **Context relevance** — fraction of retrieved chunks above a relevance threshold
-- **Answer faithfulness** — how grounded the answer is in the retrieved context (token overlap)
-- **Response quality** — similarity to a reference answer, if one is supplied
-
-For LLM-graded evaluation (more rigorous, requires an API key), swap in
-[`ragas`](https://github.com/explodinggradients/ragas) using the same
-`EvalCase` structure.
-
-## Roadmap
-
-- [ ] Swap the naive sentence-overlap chunker for LangChain's `RecursiveCharacterTextSplitter` / semantic chunkers
-- [ ] Add hybrid search (BM25 + dense retrieval)
-- [ ] Persist the FAISS index across sessions (`VectorStore.save` / `.load` are already implemented)
-- [ ] Add re-ranking with a cross-encoder for higher retrieval precision
-- [ ] Optional Gemini/OpenAI backend polish (streaming responses)
 
 ## License
 
