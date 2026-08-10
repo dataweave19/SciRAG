@@ -1,3 +1,4 @@
+```python
 """
 app.py
 Streamlit front-end for SciRAG — Scientific Literature Research Assistant.
@@ -5,100 +6,616 @@ Streamlit front-end for SciRAG — Scientific Literature Research Assistant.
 Run with:
     streamlit run app.py
 """
+
 import os
 import tempfile
 
 import streamlit as st
 
 from src.rag_pipeline import RAGPipeline
+from src.generator import get_generator
 
-st.set_page_config(page_title="SciRAG — Scientific Literature Assistant", page_icon="📄", layout="wide")
+
+# ---------------------------------------------------------
+# PAGE CONFIGURATION
+# ---------------------------------------------------------
+
+st.set_page_config(
+    page_title="SciRAG — Scientific Literature Assistant",
+    page_icon="🔬",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
 
-@st.cache_resource(show_spinner="Loading embedding model and generator (first run only)...")
+# ---------------------------------------------------------
+# SESSION STATE
+# ---------------------------------------------------------
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+if "generator" not in st.session_state:
+    st.session_state.generator = None
+
+if "backend" not in st.session_state:
+    st.session_state.backend = None
+
+if "model_name" not in st.session_state:
+    st.session_state.model_name = None
+
+
+# ---------------------------------------------------------
+# LOAD RAG PIPELINE
+# ---------------------------------------------------------
+
+@st.cache_resource(
+    show_spinner="Loading embedding model and RAG pipeline..."
+)
 def get_pipeline():
     return RAGPipeline()
 
 
-def main():
-    st.title("📄 SciRAG — Scientific Literature Research Assistant")
-    st.caption("Ask questions. Retrieve evidence. Explore scientific literature.")
+pipeline = get_pipeline()
 
-    pipeline = get_pipeline()
 
-    with st.sidebar:
-        st.header("📚 Document Management")
-        uploaded_files = st.file_uploader(
-            "Upload research papers (PDF)", type=["pdf"], accept_multiple_files=True
+# ---------------------------------------------------------
+# HEADER
+# ---------------------------------------------------------
+
+st.title("🔬 SciRAG")
+
+st.caption(
+    "Scientific Literature Research Assistant — "
+    "Ask questions, retrieve evidence, and explore your papers."
+)
+
+
+# ---------------------------------------------------------
+# SIDEBAR
+# ---------------------------------------------------------
+
+with st.sidebar:
+
+    st.header("🤖 LLM Settings")
+
+    backend_label = st.selectbox(
+        "Choose AI Backend",
+        [
+            "Local Qwen",
+            "OpenAI",
+            "Google Gemini",
+        ],
+        index=0,
+    )
+
+    # -----------------------------------------------------
+    # LOCAL QWEN
+    # -----------------------------------------------------
+
+    if backend_label == "Local Qwen":
+
+        model_name = st.selectbox(
+            "Local Model",
+            [
+                "Qwen/Qwen2.5-1.5B-Instruct",
+                "Qwen/Qwen2.5-3B-Instruct",
+            ],
         )
-        top_k = st.slider("Top-K retrieved passages", 1, 10, 5)
-        chunk_size = st.slider("Chunk size (chars)", 300, 1500, 800, step=100)
-        overlap = st.slider("Chunk overlap (chars)", 0, 400, 150, step=50)
 
-        if st.button("📥 Process Documents", use_container_width=True) and uploaded_files:
-            with st.spinner("Extracting text, chunking, and embedding..."):
-                tmp_paths = []
-                for f in uploaded_files:
-                    tmp_path = os.path.join(tempfile.gettempdir(), f.name)
-                    with open(tmp_path, "wb") as out:
-                        out.write(f.read())
-                    tmp_paths.append(tmp_path)
-                stats = pipeline.ingest(tmp_paths, chunk_size=chunk_size, overlap=overlap)
-            st.success(
-                f"Indexed {stats['papers_added']} paper(s), "
-                f"{stats['chunks_added']} chunk(s) added "
-                f"(total in index: {stats['total_chunks']})."
+        api_key = None
+
+        st.info(
+            "Runs locally using Hugging Face Transformers. "
+            "No API key is required."
+        )
+
+        backend = "local"
+
+    # -----------------------------------------------------
+    # OPENAI
+    # -----------------------------------------------------
+
+    elif backend_label == "OpenAI":
+
+        model_name = st.selectbox(
+            "OpenAI Model",
+            [
+                "gpt-4o-mini",
+                "gpt-4o",
+            ],
+        )
+
+        api_key = st.text_input(
+            "OpenAI API Key",
+            type="password",
+            placeholder="Enter your OpenAI API key",
+            help="Your key is used only for the current application session.",
+        )
+
+        backend = "openai"
+
+    # -----------------------------------------------------
+    # GEMINI
+    # -----------------------------------------------------
+
+    else:
+
+        model_name = st.selectbox(
+            "Gemini Model",
+            [
+                "gemini-2.0-flash",
+                "gemini-2.5-flash",
+            ],
+        )
+
+        api_key = st.text_input(
+            "Gemini API Key",
+            type="password",
+            placeholder="Enter your Gemini API key",
+            help="Your key is used only for the current application session.",
+        )
+
+        backend = "gemini"
+
+    # -----------------------------------------------------
+    # INITIALIZE LLM
+    # -----------------------------------------------------
+
+    if st.button(
+        "🚀 Initialize LLM",
+        use_container_width=True,
+    ):
+
+        if backend in ["openai", "gemini"] and not api_key:
+
+            st.error(
+                "Please enter your API key first."
             )
 
-        st.divider()
-        st.subheader("Indexed papers")
-        indexed_papers = sorted({c.paper_name for c in pipeline.vector_store.chunks})
-        if indexed_papers:
-            for p in indexed_papers:
-                st.markdown(f"- {p}")
         else:
-            st.caption("No papers indexed yet.")
 
-        st.divider()
-        backend = os.environ.get("LLM_BACKEND", "local")
-        st.caption(f"LLM backend: **{backend}** (set `LLM_BACKEND` env var to switch)")
+            with st.spinner(
+                f"Loading {model_name}..."
+            ):
 
-        if st.button("🗑️ Clear conversation", use_container_width=True):
-            pipeline.reset_history()
-            st.session_state.messages = []
+                try:
 
-    if "messages" not in st.session_state:
+                    generator = get_generator(
+                        backend=backend,
+                        model_name=model_name,
+                        api_key=api_key,
+                    )
+
+                    st.session_state.generator = generator
+                    st.session_state.backend = backend
+                    st.session_state.model_name = model_name
+
+                    pipeline.set_generator(
+                        st.session_state.generator
+                    )
+
+                    st.success(
+                        f"{model_name} is ready."
+                    )
+
+                except Exception as e:
+
+                    st.error(
+                        f"Could not initialize model:\n\n{e}"
+                    )
+
+    # -----------------------------------------------------
+    # CURRENT MODEL STATUS
+    # -----------------------------------------------------
+
+    st.divider()
+
+    st.subheader("📡 Current LLM")
+
+    if st.session_state.generator is not None:
+
+        st.success("LLM initialized")
+
+        st.caption(
+            f"Backend: **{st.session_state.backend}**"
+        )
+
+        st.caption(
+            f"Model: **{st.session_state.model_name}**"
+        )
+
+    else:
+
+        st.warning(
+            "No LLM initialized."
+        )
+
+        st.caption(
+            "Select a backend and click "
+            "**Initialize LLM**."
+        )
+
+    # -----------------------------------------------------
+    # DOCUMENT MANAGEMENT
+    # -----------------------------------------------------
+
+    st.divider()
+
+    st.header("📚 Document Management")
+
+    uploaded_files = st.file_uploader(
+        "Upload research papers",
+        type=["pdf"],
+        accept_multiple_files=True,
+    )
+
+    top_k = st.slider(
+        "Top-K retrieved passages",
+        min_value=1,
+        max_value=10,
+        value=5,
+    )
+
+    chunk_size = st.slider(
+        "Chunk size (characters)",
+        min_value=300,
+        max_value=1500,
+        value=800,
+        step=100,
+    )
+
+    overlap = st.slider(
+        "Chunk overlap (characters)",
+        min_value=0,
+        max_value=400,
+        value=150,
+        step=50,
+    )
+
+    # -----------------------------------------------------
+    # PROCESS DOCUMENTS
+    # -----------------------------------------------------
+
+    if st.button(
+        "📥 Process Documents",
+        use_container_width=True,
+    ):
+
+        if not uploaded_files:
+
+            st.warning(
+                "Please upload at least one PDF."
+            )
+
+        else:
+
+            with st.spinner(
+                "Extracting text, chunking, "
+                "and creating embeddings..."
+            ):
+
+                tmp_paths = []
+
+                try:
+
+                    for uploaded_file in uploaded_files:
+
+                        tmp_path = os.path.join(
+                            tempfile.gettempdir(),
+                            uploaded_file.name,
+                        )
+
+                        with open(
+                            tmp_path,
+                            "wb",
+                        ) as out_file:
+
+                            out_file.write(
+                                uploaded_file.getbuffer()
+                            )
+
+                        tmp_paths.append(
+                            tmp_path
+                        )
+
+                    stats = pipeline.ingest(
+                        tmp_paths,
+                        chunk_size=chunk_size,
+                        overlap=overlap,
+                    )
+
+                    st.success(
+                        f"Indexed "
+                        f"{stats['papers_added']} paper(s), "
+                        f"{stats['chunks_added']} chunk(s)."
+                    )
+
+                    st.info(
+                        f"Total chunks in index: "
+                        f"{stats['total_chunks']}"
+                    )
+
+                except Exception as e:
+
+                    st.error(
+                        f"Document processing failed:\n\n{e}"
+                    )
+
+    # -----------------------------------------------------
+    # INDEXED PAPERS
+    # -----------------------------------------------------
+
+    st.divider()
+
+    st.subheader("📑 Indexed Papers")
+
+    indexed_papers = sorted(
+        {
+            c.paper_name
+            for c in pipeline.vector_store.chunks
+        }
+    )
+
+    if indexed_papers:
+
+        for paper in indexed_papers:
+
+            st.markdown(
+                f"📄 {paper}"
+            )
+
+    else:
+
+        st.caption(
+            "No papers indexed yet."
+        )
+
+    # -----------------------------------------------------
+    # CONVERSATION CONTROLS
+    # -----------------------------------------------------
+
+    st.divider()
+
+    if st.button(
+        "🗑️ Clear Conversation",
+        use_container_width=True,
+    ):
+
+        pipeline.reset_history()
+
         st.session_state.messages = []
 
-    for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg["role"] == "assistant" and msg.get("sources"):
-                with st.expander("📑 Sources"):
-                    for s in msg["sources"]:
-                        st.markdown(
-                            f"**{s['paper']}** — p.{s['page']} (score: {s['score']})\n\n> {s['excerpt']}"
-                        )
+        st.rerun()
 
-    if question := st.chat_input("Ask a question about your uploaded papers..."):
-        st.session_state.messages.append({"role": "user", "content": question})
-        with st.chat_message("user"):
-            st.markdown(question)
 
-        with st.chat_message("assistant"):
-            with st.spinner("Retrieving relevant passages and generating an answer..."):
-                result = pipeline.ask(question, top_k=top_k)
-            st.markdown(result["answer"])
-            if result["sources"]:
-                with st.expander("📑 Sources"):
-                    for s in result["sources"]:
-                        st.markdown(
-                            f"**{s['paper']}** — p.{s['page']} (score: {s['score']})\n\n> {s['excerpt']}"
-                        )
-        st.session_state.messages.append(
-            {"role": "assistant", "content": result["answer"], "sources": result["sources"]}
+# ---------------------------------------------------------
+# MAIN CHAT AREA
+# ---------------------------------------------------------
+
+if not st.session_state.messages:
+
+    st.markdown(
+        """
+        ### 👋 Welcome to SciRAG
+
+        Upload scientific papers from the sidebar and ask
+        questions about their content.
+
+        **Workflow**
+
+        `PDF → Text Extraction → Chunking → Embeddings → FAISS → LLM → Answer + Sources`
+        """
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+
+        st.markdown(
+            """
+            ### 📚 Research Papers
+
+            Upload one or more PDF papers and build
+            a searchable scientific knowledge base.
+            """
+        )
+
+    with col2:
+
+        st.markdown(
+            """
+            ### 🔎 Evidence Retrieval
+
+            SciRAG retrieves the most relevant passages
+            from your uploaded literature.
+            """
+        )
+
+    with col3:
+
+        st.markdown(
+            """
+            ### 🤖 Grounded Answers
+
+            The selected LLM generates answers using
+            the retrieved scientific evidence.
+            """
         )
 
 
-if __name__ == "__main__":
-    main()
+# ---------------------------------------------------------
+# DISPLAY CHAT HISTORY
+# ---------------------------------------------------------
+
+for message in st.session_state.messages:
+
+    with st.chat_message(
+        message["role"]
+    ):
+
+        st.markdown(
+            message["content"]
+        )
+
+        if (
+            message["role"] == "assistant"
+            and message.get("sources")
+        ):
+
+            with st.expander(
+                "📑 View Sources"
+            ):
+
+                for source in message["sources"]:
+
+                    st.markdown(
+                        f"""
+                        **{source['paper']}**
+                        — Page {source['page']}
+
+                        **Retrieval score:** {source['score']}
+
+                        > {source['excerpt']}
+                        """
+                    )
+
+
+# ---------------------------------------------------------
+# CHAT INPUT
+# ---------------------------------------------------------
+
+question = st.chat_input(
+    "Ask a question about your uploaded papers..."
+)
+
+
+if question:
+
+    # -----------------------------------------------------
+    # CHECK LLM
+    # -----------------------------------------------------
+
+    if st.session_state.generator is None:
+
+        st.warning(
+            "Please select an LLM and click "
+            "**Initialize LLM** in the sidebar first."
+        )
+
+        st.stop()
+
+    # -----------------------------------------------------
+    # USER MESSAGE
+    # -----------------------------------------------------
+
+    st.session_state.messages.append(
+        {
+            "role": "user",
+            "content": question,
+        }
+    )
+
+    with st.chat_message("user"):
+
+        st.markdown(
+            question
+        )
+
+    # -----------------------------------------------------
+    # ASSISTANT RESPONSE
+    # -----------------------------------------------------
+
+    with st.chat_message("assistant"):
+
+        with st.spinner(
+            "Retrieving scientific evidence "
+            "and generating answer..."
+        ):
+
+            try:
+
+                # Make sure the pipeline is using
+                # the selected generator.
+                pipeline.generator = (
+                    st.session_state.generator
+                )
+
+                result = pipeline.ask(
+                    question,
+                    top_k=top_k,
+                )
+
+                answer = result["answer"]
+                sources = result["sources"]
+
+                st.markdown(
+                    answer
+                )
+
+                # -------------------------------------------------
+                # SOURCES
+                # -------------------------------------------------
+
+                if sources:
+
+                    with st.expander(
+                        "📑 Sources & Evidence"
+                    ):
+
+                        for source in sources:
+
+                            st.markdown(
+                                f"""
+                                **{source['paper']}**
+                                — Page {source['page']}
+
+                                **Similarity score:** {source['score']}
+
+                                > {source['excerpt']}
+                                """
+                            )
+
+                else:
+
+                    st.caption(
+                        "No source passages were returned."
+                    )
+
+            except Exception as e:
+
+                answer = (
+                    "I encountered an error while "
+                    "generating the answer."
+                )
+
+                sources = []
+
+                st.error(
+                    f"{answer}\n\n{e}"
+                )
+
+    # -----------------------------------------------------
+    # SAVE ASSISTANT MESSAGE
+    # -----------------------------------------------------
+
+    st.session_state.messages.append(
+        {
+            "role": "assistant",
+            "content": answer,
+            "sources": sources,
+        }
+    )
+
+
+# ---------------------------------------------------------
+# FOOTER
+# ---------------------------------------------------------
+
+st.divider()
+
+st.caption(
+    "SciRAG • Scientific Literature Research Assistant "
+    "• Local and API-based LLM support"
+)
+```

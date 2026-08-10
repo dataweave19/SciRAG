@@ -1,18 +1,40 @@
-# Core app
+```text
+# ============================================================
+# SciRAG - Scientific Literature Research Assistant
+# ============================================================
+
+# Core application
 streamlit>=1.32
 
 # PDF extraction
 PyMuPDF>=1.23
 
-# Embeddings (free, local)
+# Embeddings - free/local
 sentence-transformers>=2.5
 
 # Vector search
 faiss-cpu>=1.7.4
 
-# Local generation backend (free, no API key)
+# Numerical computing
+numpy>=1.24
+
+# ============================================================
+# Local LLM - Hugging Face
+# ============================================================
+
 transformers>=4.38,<5
 torch>=2.1
 sentencepiece>=0.2.0
 
-numpy>=1.24
+# ============================================================
+# OpenAI API
+# ============================================================
+
+openai>=1.0
+
+# ============================================================
+# Google Gemini API
+# ============================================================
+
+google-generativeai>=0.8.0
+```
